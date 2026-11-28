@@ -221,9 +221,12 @@ cmd({
 });
 
 // ---------- gitclone ----------
+// NOTE: januxyt down ho to bhi chalega — repo link se owner/repo nikal kar
+// seedha codeload se ZIP download karta hai (API ki zaroorat nahi).
+// '.github' alias nahi rakha — bot mein pehle se ek purani github command
+// hai jo "Failed to fetch GitHub information" deti hai; ye command .gitclone hai.
 cmd({
   pattern: 'gitclone',
-  alias: ['github', 'gh'],
   desc: 'Download GitHub repo as ZIP',
   category: 'download',
   react: '🐙',
@@ -231,33 +234,41 @@ cmd({
 }, async (conn, mek, m, { from, q, reply, react }) => {
   try {
     if (!q) return reply('Please provide a GitHub repo link.\nExample: `.gitclone <url>`');
-    const data = await jget('gitclone', q);
-    if (!data || !data.download) {
-      await react('❌');
-      return reply('Failed to fetch GitHub repo. Please check the link or try again later.');
-    }
 
-    const repo = data.title || 'repo';
-    const parts = String(repo).split('/');
-    const repoName = parts.length === 2 ? parts[1] : repo;
-    const safeName = String(repoName).replace(/[\\/:*?"<>|]/g, '').slice(0, 80) || 'repo';
+    // Repo link se owner/repo nikalo (fallback ke liye bhi chahiye)
+    const match = String(q).match(/github\.com\/([^/\s?#]+)\/([^/\s?#]+)/i);
+    if (!match) {
+      await react('❌');
+      return reply('Please provide a valid GitHub repo link.\nExample: `.gitclone https://github.com/owner/repo`');
+    }
+    const owner = match[1];
+    const repoName = match[2].replace(/\.git$/i, '');
+    const repo = `${owner}/${repoName}`;
+    const safeName = repoName.replace(/[\\/:*?"<>|]/g, '').slice(0, 80) || 'repo';
+
+    // Pehle API (januxyt) se info lo; na mile to link se hi kaam chalao
+    let author = owner;
+    let zipUrls = [];
+    try {
+      const data = await jget('gitclone', q);
+      if (data && data.download) {
+        author = data.author || owner;
+        zipUrls.push(data.download);
+      }
+    } catch (_) { /* API down hai — seedha codeload try karo */ }
+    zipUrls.push(`https://codeload.github.com/${owner}/${repoName}/zip/refs/heads/main`);
+    zipUrls.push(`https://codeload.github.com/${owner}/${repoName}/zip/refs/heads/master`);
 
     await reply(
       `🐙 *GitHub Repo*\n\n` +
       `📦 *Repo:* ${repo}\n` +
-      `👤 *Author:* ${data.author || '-'}\n\n` +
+      `👤 *Author:* ${author}\n\n` +
       `📥 *Downloading ZIP...*\n\n` +
       `> ERFAN-MD`
     );
 
-    // zipball URL kabhi 403 de deta hai (GitHub rate limit) — codeload fallback
-    const urls = [data.download];
-    if (parts.length === 2) {
-      urls.push(`https://codeload.github.com/${parts[0]}/${parts[1]}/zip/refs/heads/main`);
-      urls.push(`https://codeload.github.com/${parts[0]}/${parts[1]}/zip/refs/heads/master`);
-    }
     let buf = null;
-    for (const u of urls) {
+    for (const u of zipUrls) {
       try {
         const res = await axios.get(u, { responseType: 'arraybuffer', timeout: 120000 });
         const b = Buffer.from(res.data);
