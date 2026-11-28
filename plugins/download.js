@@ -220,6 +220,69 @@ cmd({
   }
 });
 
+// ---------- gitclone ----------
+cmd({
+  pattern: 'gitclone',
+  alias: ['github', 'gh'],
+  desc: 'Download GitHub repo as ZIP',
+  category: 'download',
+  react: '🐙',
+  filename: __filename,
+}, async (conn, mek, m, { from, q, reply, react }) => {
+  try {
+    if (!q) return reply('Please provide a GitHub repo link.\nExample: `.gitclone <url>`');
+    const data = await jget('gitclone', q);
+    if (!data || !data.download) {
+      await react('❌');
+      return reply('Failed to fetch GitHub repo. Please check the link or try again later.');
+    }
+
+    const repo = data.title || 'repo';
+    const parts = String(repo).split('/');
+    const repoName = parts.length === 2 ? parts[1] : repo;
+    const safeName = String(repoName).replace(/[\\/:*?"<>|]/g, '').slice(0, 80) || 'repo';
+
+    await reply(
+      `🐙 *GitHub Repo*\n\n` +
+      `📦 *Repo:* ${repo}\n` +
+      `👤 *Author:* ${data.author || '-'}\n\n` +
+      `📥 *Downloading ZIP...*\n\n` +
+      `> ERFAN-MD`
+    );
+
+    // zipball URL kabhi 403 de deta hai (GitHub rate limit) — codeload fallback
+    const urls = [data.download];
+    if (parts.length === 2) {
+      urls.push(`https://codeload.github.com/${parts[0]}/${parts[1]}/zip/refs/heads/main`);
+      urls.push(`https://codeload.github.com/${parts[0]}/${parts[1]}/zip/refs/heads/master`);
+    }
+    let buf = null;
+    for (const u of urls) {
+      try {
+        const res = await axios.get(u, { responseType: 'arraybuffer', timeout: 120000 });
+        const b = Buffer.from(res.data);
+        if (res.status === 200 && b.length > 0) { buf = b; break; }
+      } catch (_) { /* agli URL try karo */ }
+    }
+    if (!buf) {
+      await react('❌');
+      return reply('Failed to download the repo ZIP. Please try again later.');
+    }
+
+    await conn.sendMessage(from, {
+      document: buf,
+      mimetype: 'application/zip',
+      fileName: `${safeName}.zip`,
+    }, { quoted: mek });
+
+    await react('✅');
+  } catch (e) {
+    console.error('Error in GitClone command:', e);
+    await react('❌');
+    reply('An error occurred while downloading the GitHub repo.');
+  }
+});
+
 // ---------- pinterestdl ----------
 cmd({
   pattern: 'pinterestdl',
@@ -282,8 +345,25 @@ cmd({
       return reply('Failed to fetch Twitter media. Please check the link or try again later.');
     }
     const caption = `🐦 *Twitter / X*\n\n📝 *Title:* ${(data.title || '-').slice(0, 200)}\n👤 *Author:* ${data.author || '-'}\n\n> ERFAN-MD`;
-    const hint = data.quality === 'video' ? 'video' : data.quality === 'image' ? 'image' : undefined;
-    await sendUrl(conn, from, mek, data.download, caption, 'twitter', hint, 'video');
+    // Video: download karke DOCUMENT mein bhejo (jaise Pinterest). Photo: image ke tor par.
+    const isVideo = data.quality === 'video' || kindOfUrl(data.download) === 'video';
+    if (isVideo) {
+      const res = await axios.get(data.download, { responseType: 'arraybuffer', timeout: 120000 });
+      const buf = Buffer.from(res.data);
+      if (res.status !== 200 || buf.length === 0) {
+        await react('❌');
+        return reply('Failed to download the Twitter video. Please try again later.');
+      }
+      const safeName = String(data.title || 'twitter').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) || 'twitter';
+      await conn.sendMessage(from, {
+        document: buf,
+        mimetype: 'video/mp4',
+        fileName: `${safeName}.mp4`,
+        caption,
+      }, { quoted: mek });
+    } else {
+      await sendUrl(conn, from, mek, data.download, caption, 'twitter', 'image', 'image');
+    }
     // Agar aur images hain to wo bhi bhejo
     const extra = (Array.isArray(data.media) ? data.media : [])
       .filter((x) => x && x.url && x.url !== data.download && x.type === 'image')
