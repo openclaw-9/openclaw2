@@ -231,7 +231,7 @@ cmd({
 // load nahi hogi.
 cmd({
   pattern: 'gitdl',
-  alias: ['gitclone', 'ghub', 'repoclone'],
+  alias: ['gitclone', 'github', 'repoclone'],
   desc: 'Download GitHub repo as ZIP',
   category: 'download',
   react: '🐙',
