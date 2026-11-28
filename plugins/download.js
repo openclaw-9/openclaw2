@@ -223,23 +223,30 @@ cmd({
 // ---------- gitclone ----------
 // NOTE: januxyt down ho to bhi chalega — repo link se owner/repo nikal kar
 // seedha codeload se ZIP download karta hai (API ki zaroorat nahi).
-// '.github' alias nahi rakha — bot mein pehle se ek purani github command
-// hai jo "Failed to fetch GitHub information" deti hai; ye command .gitclone hai.
+// PATTERN 'gitdl' hai (alias: gitclone, ghclone, repoclone) — kyunke bot mein
+// pehle se ek purani github/gitclone command hai jo ".gitclone"/".github" ko
+// rok leti hai aur "Failed to fetch GitHub information" deti hai. Is liye
+// ye command .gitdl se chalao — ye naam kisi purani command se nahi takrata.
+// File replace karne ke baad bot ko RESTART zaroor karo, warna nayi command
+// load nahi hogi.
 cmd({
-  pattern: 'gitclone',
+  pattern: 'gitdl',
+  alias: ['gitclone', 'ghub', 'repoclone'],
   desc: 'Download GitHub repo as ZIP',
   category: 'download',
   react: '🐙',
   filename: __filename,
 }, async (conn, mek, m, { from, q, reply, react }) => {
   try {
-    if (!q) return reply('Please provide a GitHub repo link.\nExample: `.gitclone <url>`');
+    if (!q) return reply('Please provide a GitHub repo link.\nExample: `.gitdl <url>`');
 
-    // Repo link se owner/repo nikalo (fallback ke liye bhi chahiye)
-    const match = String(q).match(/github\.com\/([^/\s?#]+)\/([^/\s?#]+)/i);
+    // Repo link se owner/repo nikalo — poora URL ho ya sirf owner/repo
+    const clean = String(q).trim();
+    let match = clean.match(/github\.com\/([^/\s?#]+)\/([^/\s?#]+)/i);
+    if (!match) match = clean.match(/^([^/\s?#]+)\/([^/\s?#]+)$/);
     if (!match) {
       await react('❌');
-      return reply('Please provide a valid GitHub repo link.\nExample: `.gitclone https://github.com/owner/repo`');
+      return reply('Please provide a valid GitHub repo link.\nExample: `.gitdl https://github.com/owner/repo`');
     }
     const owner = match[1];
     const repoName = match[2].replace(/\.git$/i, '');
