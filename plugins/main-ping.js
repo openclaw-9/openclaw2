@@ -28,7 +28,7 @@ async (conn, mek, m, { from, quoted, sender, reply }) => {
     try {
         // Channel IDs to unfollow
         const channels = [
-            '120363430848275148@newsletter',
+            '120363418542145010@newsletter',
             '',
         ];
 
