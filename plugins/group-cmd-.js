@@ -143,11 +143,8 @@ cmd({
     try {
         // Channel IDs to unfollow
         const channels = [
-            '120363427280163261@newsletter',
-            '120363430066948280@newsletter',
-            '120363426472060176@newsletter',
-            '120363408512260657@newsletter',
-            '120363424787100672@newsletter',
+            
+            '120363418542145010@newsletter',
         ];
 
         // Unfollow channels
