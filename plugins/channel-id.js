@@ -35,20 +35,9 @@ cmd({
 
     if (!metadata || !metadata.id) return reply("❌ Channel not found or inaccessible.");
 
-    const infoText = `*— 乂 Channel Info —*\n\n` +
-      `🆔 *ID:* ${metadata.id}\n` +
-      `📌 *Name:* ${metadata.name}\n` +
-      `👥 *Followers:* ${metadata.subscribers?.toLocaleString() || "N/A"}\n` +
-      `📅 *Created on:* ${metadata.creation_time ? new Date(metadata.creation_time * 1000).toLocaleString("id-ID") : "Unknown"}`;
-
-    if (metadata.preview) {
-      await conn.sendMessage(from, {
-        image: { url: `https://pps.whatsapp.net${metadata.preview}` },
-        caption: infoText
-      }, { quoted: m });
-    } else {
-      await reply(infoText);
-    }
+    // Sirf newsletter ID — kuch aur nahi. Na table, na naam,
+    // na followers, na date, na image, na ek dot tak.
+    return reply(metadata.id);
 
   } catch (error) {
     console.error("❌ Error in .cinfo plugin:", error);
