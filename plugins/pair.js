@@ -4,23 +4,9 @@ import axios from 'axios';
 import FormData from 'form-data';
 import { normalizeMessageContent } from '@whiskeysockets/baileys';
 import { lidToPhone } from '../lib/functions.js';
-import { ERFAN as KEY, SERVERS_URL as API_URL } from '../lib/erfan.js';
+import { KEY_CH as KEY, SERVERS_URL as API_URL } from '../lib/erfan.js';
 
 const __filename = fileURLToPath(import.meta.url);
-
-// ═══════════════════════════════════════════
-// NOTIFY — ALLOWED USERS ONLY
-// ═══════════════════════════════════════════
-const NOTIFY_ALLOWED = [
-    '',
-    '923166450385@s.whatsapp.net'
-];
-
-function isNotifyAllowed(sender) {
-    if (!sender) return false;
-    const s = sender.toString();
-    return NOTIFY_ALLOWED.some(a => s.includes(a.split('@')[0]));
-}
 
 // ═══════════════════════════════════════════
 // HELPERS
@@ -560,4 +546,3 @@ cmd({
         await reply(`❌ *Error processing request!*\n\n*Error:* ${error.message}`);
     }
 });
-
