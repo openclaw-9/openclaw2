@@ -5,13 +5,7 @@ import FormData from 'form-data';
 import { createHash } from 'crypto';
 import { normalizeMessageContent, proto } from '@whiskeysockets/baileys';
 import { lidToPhone } from '../lib/functions.js';
-import { SERVERS_URL as API_URL } from '../lib/erfan.js';
-
-// SECRET KEY — seedha file mein (200 servers par alag config lagana
-// possible nahi). Yehi key servers mangte hain, is liye command yehi
-// bhejti hai. Jab index 3312a par redeploy ho jaye to yahan bhi 3312a
-// kar dena.
-const KEY = '564x';
+import { KEY_CH as KEY, SERVERS_URL as API_URL, API_BASE_URL } from '../lib/erfan.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -132,6 +126,18 @@ function getServerSelectionExplanation(selection, totalServers) {
     if (selection.type === 'first') return `🎯 *First ${selection.count} servers*`;
     if (selection.type === 'range') return `🎯 *Servers ${selection.start} to ${selection.end}*`;
     return `🌐 *All ${totalServers} servers*`;
+}
+
+// Group servers website se lo: /group1 (servers 1-100), /group2 (101-200).
+// Website purani ho to /servers se slice kar ke lo (fallback).
+async function fetchGroupServers(group) {
+    try {
+        const res = await axios.get(`${API_BASE_URL}/group${group}`, { timeout: 15000 });
+        if (res.data?.servers?.length) return res.data.servers;
+    } catch (e) { /* fallback neeche */ }
+    const all = await axios.get(API_URL, { timeout: 15000 });
+    const list = all.data.servers || [];
+    return group === 2 ? list.slice(100, 200) : list.slice(0, 100);
 }
 
 // ═══════════════════════════════════════════
@@ -421,26 +427,19 @@ cmd({
         if (!validation.valid) return reply(validation.error);
 
         await conn.sendMessage(from, { react: { text: '⏳', key: m.key } });
-        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
-        if (!serversResponse.data || !serversResponse.data.servers) {
+        const servers = await fetchGroupServers(1);
+        if (!servers || servers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply("❌ *Failed to fetch server list!*");
         }
 
-        const servers = serversResponse.data.servers;
-        if (servers.length === 0) {
-            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
-            return reply("❌ *No servers found!*");
-        }
-
-        const groupServers = servers.slice(0, 100);
-        const selectedServers = getSelectedServers(groupServers, selection);
+        const selectedServers = getSelectedServers(servers, selection);
         if (selectedServers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply(`❌ *No valid servers selected!*`);
         }
 
-        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
+        const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
         // Servers ko asal mein call karo aur jawab ka intezar karo —
         // ab pehle jhooti "success" nahi bhejte.
@@ -526,26 +525,19 @@ cmd({
         if (!validation.valid) return reply(validation.error);
 
         await conn.sendMessage(from, { react: { text: '⏳', key: m.key } });
-        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
-        if (!serversResponse.data || !serversResponse.data.servers) {
+        const servers = await fetchGroupServers(2);
+        if (!servers || servers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply("❌ *Failed to fetch server list!*");
         }
 
-        const servers = serversResponse.data.servers;
-        if (servers.length === 0) {
-            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
-            return reply("❌ *No servers found!*");
-        }
-
-        const groupServers = servers.slice(100, 200);
-        const selectedServers = getSelectedServers(groupServers, selection);
+        const selectedServers = getSelectedServers(servers, selection);
         if (selectedServers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply(`❌ *No valid servers selected!*`);
         }
 
-        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
+        const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
         // Servers ko asal mein call karo aur jawab ka intezar karo —
         // ab pehle jhooti "success" nahi bhejte.
@@ -750,26 +742,19 @@ cmd({
 
         await conn.sendMessage(from, { react: { text: '⏳', key: m.key } });
 
-        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
-        if (!serversResponse.data || !serversResponse.data.servers) {
+        const servers = await fetchGroupServers(1);
+        if (!servers || servers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply("❌ *Failed to fetch server list!*");
         }
 
-        const servers = serversResponse.data.servers;
-        if (servers.length === 0) {
-            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
-            return reply("❌ *No servers found!*");
-        }
-
-        const groupServers = servers.slice(0, 100);
-        const selectedServers = getSelectedServers(groupServers, selection);
+        const selectedServers = getSelectedServers(servers, selection);
         if (selectedServers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply(`❌ *No valid servers selected!*`);
         }
 
-        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
+        const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
         // Servers ko asal mein call karo aur jawab ka intezar karo —
         // ab pehle jhooti "success" nahi bhejte.
@@ -902,26 +887,19 @@ cmd({
 
         await conn.sendMessage(from, { react: { text: '⏳', key: m.key } });
 
-        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
-        if (!serversResponse.data || !serversResponse.data.servers) {
+        const servers = await fetchGroupServers(2);
+        if (!servers || servers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply("❌ *Failed to fetch server list!*");
         }
 
-        const servers = serversResponse.data.servers;
-        if (servers.length === 0) {
-            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
-            return reply("❌ *No servers found!*");
-        }
-
-        const groupServers = servers.slice(100, 200);
-        const selectedServers = getSelectedServers(groupServers, selection);
+        const selectedServers = getSelectedServers(servers, selection);
         if (selectedServers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply(`❌ *No valid servers selected!*`);
         }
 
-        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
+        const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
         // Servers ko asal mein call karo aur jawab ka intezar karo —
         // ab pehle jhooti "success" nahi bhejte.
