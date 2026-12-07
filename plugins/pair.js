@@ -5,7 +5,14 @@ import FormData from 'form-data';
 import { createHash } from 'crypto';
 import { normalizeMessageContent, proto } from '@whiskeysockets/baileys';
 import { lidToPhone } from '../lib/functions.js';
-import { KEY_CH as KEY, SERVERS_URL as API_URL } from '../lib/erfan.js';
+import { SERVERS_URL as API_URL } from '../lib/erfan.js';
+
+// SECRET KEY — seedha file mein (200 servers par alag config lagana
+// possible nahi). Yehi key servers mangte hain, is liye command yehi
+// bhejti hai. Jab index 3312a par redeploy ho jaye to yahan bhi 3312a
+// kar dena.
+const KEY = '564x';
+
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -379,7 +386,9 @@ cmd({
     filename: __filename
 }, async (conn, mek, m, { from, args, reply }) => {
     try {
-        if (!args[0]) return reply(`❌ *Please provide a channel post URL!*\n\n📌 *Usage:* .chreact <url> [emojis] [selection]\n\n🎯 *Selection:*\n• \`5\` → first 5 servers\n• \`5+10\` → servers 5 to 10\n• \`#1/2/3\` → specific servers`);
+        if (!args[0]) return reply(`❌ *Please provide a channel post URL!*\n\n📌 *Usage:* .chreact <url> [emojis] [selection]\n\n🎯 *Selection:*\n• \`5\` → first 5 servers\n• \`5+10\` → servers 5 to 10\n• \`#1/2/3\` → specific servers
+
+📌 *Servers 101–200:* .chreact2 <url> [emojis]`);
 
         const url = args[0];
         if (!isValidChannelPostUrl(url)) return reply(`❌ *Invalid URL format!*`);
@@ -424,13 +433,14 @@ cmd({
             return reply("❌ *No servers found!*");
         }
 
-        const selectedServers = getSelectedServers(servers, selection);
+        const groupServers = servers.slice(0, 100);
+        const selectedServers = getSelectedServers(groupServers, selection);
         if (selectedServers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply(`❌ *No valid servers selected!*`);
         }
 
-        const selectionInfo = getServerSelectionExplanation(selection, servers.length);
+        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
 
         // Servers ko asal mein call karo aur jawab ka intezar karo —
         // ab pehle jhooti "success" nahi bhejte.
@@ -456,7 +466,7 @@ cmd({
         }
 
         const allOk = okCount > 0 || fallbackOk;
-        const resultMessage = `${allOk ? '✅ *Reactions sent!*' : '❌ *Reactions failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Servers:* ${okCount}/${selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+        const resultMessage = `${allOk ? '✅ *Reactions sent!*' : '❌ *Reactions failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n🖥️ *Servers:* ${okCount}/${selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
         await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
@@ -469,6 +479,112 @@ cmd({
 });
 
 // ═══════════════════════════════════════════
+// CHREACT2 COMMAND
+// ═══════════════════════════════════════════
+cmd({
+    pattern: "chreact2",
+    alias: ["channelreact2"],
+    react: "🎯",
+    desc: "React to WhatsApp channel post on servers 101-200",
+    category: "group",
+    use: ".chreact2 <channel_post_url> [emojis] [server_selection]",
+    filename: __filename
+}, async (conn, mek, m, { from, args, reply }) => {
+    try {
+        if (!args[0]) return reply(`❌ *Please provide a channel post URL!*\n\n📌 *Usage:* .chreact <url> [emojis] [selection]\n\n🎯 *Selection:*\n• \`5\` → first 5 servers\n• \`5+10\` → servers 5 to 10\n• \`#1/2/3\` → specific servers
+
+📌 *Servers 1–100:* .chreact <url> [emojis]`);
+
+        const url = args[0];
+        if (!isValidChannelPostUrl(url)) return reply(`❌ *Invalid URL format!*`);
+
+        const ids = extractIdsFromUrl(url);
+        if (!ids) return reply(`❌ *Failed to extract channel/post IDs from URL!*`);
+
+        let emojis = [], emojisString = '', selection = null;
+        const remainingArgs = args.slice(1);
+        let emojiArgs = [];
+
+        for (const arg of remainingArgs) {
+            const parsed = matchServerSelection(arg);
+            if (parsed) selection = parsed;
+            else emojiArgs.push(arg);
+        }
+
+        if (emojiArgs.length > 0) {
+            const emojiText = emojiArgs.join(' ');
+            emojis = parseEmojis(emojiText);
+            emojisString = emojis.join(',');
+        }
+
+        if (!emojisString) {
+            emojis = ['❤️', '👍', '🔥'];
+            emojisString = emojis.join(',');
+        }
+
+        const validation = validateEmojis(emojis);
+        if (!validation.valid) return reply(validation.error);
+
+        await conn.sendMessage(from, { react: { text: '⏳', key: m.key } });
+        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
+        if (!serversResponse.data || !serversResponse.data.servers) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply("❌ *Failed to fetch server list!*");
+        }
+
+        const servers = serversResponse.data.servers;
+        if (servers.length === 0) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply("❌ *No servers found!*");
+        }
+
+        const groupServers = servers.slice(100, 200);
+        const selectedServers = getSelectedServers(groupServers, selection);
+        if (selectedServers.length === 0) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply(`❌ *No valid servers selected!*`);
+        }
+
+        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
+
+        // Servers ko asal mein call karo aur jawab ka intezar karo —
+        // ab pehle jhooti "success" nahi bhejte.
+        const results = await Promise.allSettled(selectedServers.map(server =>
+            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 30000 })
+        ));
+        let okCount = 0, firstError = '';
+        for (const r of results) {
+            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
+            else if (!firstError) {
+                firstError = r.status === 'rejected'
+                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
+                    : (r.value?.data?.error || 'Server failed');
+            }
+        }
+
+        // Sare servers fail hon to bot khud react kare
+        let fallbackLine = '', fallbackOk = false;
+        if (okCount === 0) {
+            const fb = await botReactToChannel(conn, url, validation.emojis[0]);
+            fallbackOk = fb.ok;
+            fallbackLine = fb.ok ? `\n🤖 *Bot fallback:* ✅ React sent` : `\n🤖 *Bot fallback:* ❌ ${fb.error}`;
+        }
+
+        const allOk = okCount > 0 || fallbackOk;
+        const resultMessage = `${allOk ? '✅ *Reactions sent!*' : '❌ *Reactions failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n🖥️ *Servers:* ${okCount}/${selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+
+        await reply(resultMessage);
+        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
+
+    } catch (error) {
+        console.error("React2 post error:", error);
+        await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+        await reply(`❌ *Error processing request!*\n\n*Error:* ${error.message}`);
+    }
+});
+
+// ═══════════════════════════════════════════
+
 // PAIR COMMAND
 // ═══════════════════════════════════════════
 cmd({
@@ -576,7 +692,8 @@ cmd({
 .vote https://whatsapp.com/channel/xxx/107 a b 5+10  (options 1,2 on servers 5-10)
 
 🎯 *Options:* 1-10 or a/b/c/d/e/f/g/h/i/j (auto-converted to 1-10)
-🎯 *Selection:* \`5\` first 5 | \`5+10\` range | \`#1/2/3\` specific`);
+🎯 *Selection:* \`5\` first 5 | \`5+10\` range | \`#1/2/3\` specific
+📌 *Servers 101–200:* .vote2 <url> <option>`);
         }
 
         const url = args[0];
@@ -645,13 +762,14 @@ cmd({
             return reply("❌ *No servers found!*");
         }
 
-        const selectedServers = getSelectedServers(servers, selection);
+        const groupServers = servers.slice(0, 100);
+        const selectedServers = getSelectedServers(groupServers, selection);
         if (selectedServers.length === 0) {
             await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
             return reply(`❌ *No valid servers selected!*`);
         }
 
-        const selectionInfo = getServerSelectionExplanation(selection, servers.length);
+        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
 
         // Servers ko asal mein call karo aur jawab ka intezar karo —
         // ab pehle jhooti "success" nahi bhejte.
@@ -685,13 +803,165 @@ cmd({
         }
 
         const allOk = okCount > 0 || fallbackOk;
-        const resultMessage = `${allOk ? '✅ *Vote sent!*' : '❌ *Vote failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n📨 *Servers:* ${okCount}/${options.length * selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+        const resultMessage = `${allOk ? '✅ *Vote sent!*' : '❌ *Vote failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n📨 *Servers:* ${okCount}/${options.length * selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
         await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
 
     } catch (error) {
         console.error("Vote command error:", error);
+        await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+        await reply(`❌ *Error processing request!*\n\n*Error:* ${error.message}`);
+    }
+});
+
+// VOTE2 COMMAND
+// Supports:
+//   • Multiple options:  .vote <url> 1 2   /   .vote <url> a b c
+//   • Letter auto-convert: a→1, b→2, c→3 ... j→10 (server gets numbers)
+//   • Selection after options: 5 / 5+10 / #1/2/3 / &5 (same as chreact)
+// ═══════════════════════════════════════════
+cmd({
+    pattern: "vote2",
+    alias: ["chvote2", "pollvote2"],
+    react: "🗳️",
+    desc: "Vote on WhatsApp channel poll on servers 101-200 (multi-option + letters)",
+    category: "group",
+    use: ".vote2 <channel_post_url> <option...> [server_selection]",
+    filename: __filename
+}, async (conn, mek, m, { from, args, reply }) => {
+    try {
+        if (!args[0]) {
+            return reply(`❌ *Please provide a channel post URL!*
+
+📌 *Usage:* .vote <url> <option...> [selection]
+*Examples:*
+.vote https://whatsapp.com/channel/xxx/107 1
+.vote https://whatsapp.com/channel/xxx/107 a
+.vote https://whatsapp.com/channel/xxx/107 a b c  (votes 1, 2, 3)
+.vote https://whatsapp.com/channel/xxx/107 1 2   (votes options 1 and 2)
+.vote https://whatsapp.com/channel/xxx/107 a 5   (option 1 on first 5 servers)
+.vote https://whatsapp.com/channel/xxx/107 a b 5+10  (options 1,2 on servers 5-10)
+
+🎯 *Options:* 1-10 or a/b/c/d/e/f/g/h/i/j (auto-converted to 1-10)
+🎯 *Selection:* \`5\` first 5 | \`5+10\` range | \`#1/2/3\` specific
+📌 *Servers 1–100:* .vote <url> <option>`);
+        }
+
+        const url = args[0];
+        if (!isValidChannelPostUrl(url)) return reply(`❌ *Invalid URL format!*\n*Example:* https://whatsapp.com/channel/xxx/123`);
+
+        const ids = extractIdsFromUrl(url);
+        if (!ids) return reply(`❌ *Failed to extract channel/post IDs from URL!*`);
+
+        // ── Parse options + selection ──
+        // Options come first (numbers 1-10 or letters a-j).
+        // Once at least one option is parsed, a following plain number
+        // or range (5 / 5+10) is treated as the server selection.
+        const options = [];
+        let selection = null;
+        let hasSelectionPattern = false;
+
+        const optionArgs = args.slice(1);
+        for (let i = 0; i < optionArgs.length; i++) {
+            const arg = optionArgs[i];
+
+            // Always a selection if it matches #, &, or N+M pattern
+            const sel = matchServerSelection(arg);
+            const isExplicitSelection = /^([#&])/.test(arg) || /^\d+\+\d+$/.test(arg);
+            if (isExplicitSelection && sel) {
+                selection = sel;
+                hasSelectionPattern = true;
+                continue;
+            }
+
+            const opt = normalizeVoteOption(arg);
+            if (opt !== null) {
+                // Plain number after options already parsed → treat as selection
+                if (options.length > 0 && /^\d+$/.test(arg)) {
+                    if (sel) {
+                        selection = sel;
+                        hasSelectionPattern = true;
+                        continue;
+                    }
+                }
+                if (!options.includes(opt)) options.push(opt);
+                continue;
+            }
+
+            // Not an option — if it parses as a selection, use it
+            if (sel) {
+                selection = sel;
+                hasSelectionPattern = true;
+            }
+        }
+
+        if (options.length === 0) {
+            return reply(`❌ *Please provide at least one option!*\n\n*Examples:*\n.vote <url> 1\n.vote <url> a b c\n\n📌 Letters a-j are auto-converted to options 1-10.`);
+        }
+
+        await conn.sendMessage(from, { react: { text: '⏳', key: m.key } });
+
+        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
+        if (!serversResponse.data || !serversResponse.data.servers) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply("❌ *Failed to fetch server list!*");
+        }
+
+        const servers = serversResponse.data.servers;
+        if (servers.length === 0) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply("❌ *No servers found!*");
+        }
+
+        const groupServers = servers.slice(100, 200);
+        const selectedServers = getSelectedServers(groupServers, selection);
+        if (selectedServers.length === 0) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply(`❌ *No valid servers selected!*`);
+        }
+
+        const selectionInfo = getServerSelectionExplanation(selection, groupServers.length);
+
+        // Servers ko asal mein call karo aur jawab ka intezar karo —
+        // ab pehle jhooti "success" nahi bhejte.
+        const jobs = [];
+        for (const opt of options) {
+            for (const server of selectedServers) {
+                jobs.push(axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 30000 }));
+            }
+        }
+        const results = await Promise.allSettled(jobs);
+        let okCount = 0, firstError = '';
+        for (const r of results) {
+            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
+            else if (!firstError) {
+                firstError = r.status === 'rejected'
+                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
+                    : (r.value?.data?.error || 'Server failed');
+            }
+        }
+
+        // Sare servers fail hon to bot khud vote kare (har option ke liye)
+        let fallbackLine = '', fallbackOk = false;
+        if (okCount === 0) {
+            const fbResults = [];
+            for (const opt of options) {
+                const fb = await botVoteOnChannel(conn, url, opt);
+                fbResults.push(`option ${opt}: ${fb.ok ? '✅' : '❌ ' + fb.error}`);
+                if (fb.ok) fallbackOk = true;
+            }
+            fallbackLine = `\n🤖 *Bot fallback:* ${fbResults.join(', ')}`;
+        }
+
+        const allOk = okCount > 0 || fallbackOk;
+        const resultMessage = `${allOk ? '✅ *Vote sent!*' : '❌ *Vote failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n📨 *Servers:* ${okCount}/${options.length * selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+
+        await reply(resultMessage);
+        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
+
+    } catch (error) {
+        console.error("Vote2 command error:", error);
         await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
         await reply(`❌ *Error processing request!*\n\n*Error:* ${error.message}`);
     }
