@@ -2,7 +2,8 @@ import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
 import axios from 'axios';
 import FormData from 'form-data';
-import { normalizeMessageContent } from '@whiskeysockets/baileys';
+import { normalizeMessageContent, proto, getBinaryNodeChild, getBinaryNodeChildren } from '@whiskeysockets/baileys';
+import { createHash } from 'crypto';
 import { lidToPhone } from '../lib/functions.js';
 import { KEY_CH as KEY, SERVERS_URL as API_URL } from '../lib/erfan.js';
 
@@ -40,6 +41,88 @@ function validateEmojis(emojis) {
         return { valid: false, error: '❌ *Invalid format! Please separate all emojis with commas*\n*Example:* .chreact link 😂,❤️,🔥,👏,😮' };
     }
     return { valid: true, emojis };
+}
+
+// ═══════════════════════════════════════════
+// BOT FALLBACK — server fail ho to bot khud react/vote kare
+// ═══════════════════════════════════════════
+// Board servers ka newsletterMetadata (invite -> JID) is waqt kharab hai
+// (Baileys mex query par WhatsApp binary jawab bhejta hai -> server 500),
+// is liye /chreact aur /vote server se fail hote hain. Jab tak 200 servers
+// redeploy nahi hote, bot apni socket se kaam karta hai — wohi tareeqa jo
+// .cid command use karta hai (conn.newsletterMetadata). Farq sirf itna:
+// bot ki apni 1 identity hai, is liye sirf 1 react / 1 vote jata hai,
+// servers wale 100s reactions nahi. Server pehle try hota hai; fallback
+// sirf tab chalta hai jab sare selected servers fail ho jayen.
+// ═══════════════════════════════════════════
+async function resolveChannelJidOnBot(conn, inviteId) {
+    const meta = await conn.newsletterMetadata('invite', inviteId);
+    if (!meta || !meta.id) throw new Error('Channel not found');
+    return meta.id;
+}
+
+async function botReact(conn, inviteId, postId, emoji) {
+    const channelJid = await resolveChannelJidOnBot(conn, inviteId);
+    await conn.newsletterReactMessage(channelJid, String(postId), emoji);
+    return channelJid;
+}
+
+// Board ki fetchChannelPost() ka copy — poll post nikalne ke liye.
+async function fetchChannelPostOnBot(conn, channelJid, serverId) {
+    try {
+        const result = await conn.query({
+            tag: 'iq',
+            attrs: { id: conn.generateMessageTag(), type: 'get', xmlns: 'newsletter', to: '@s.whatsapp.net' },
+            content: [{ tag: 'messages', attrs: { count: '1', type: 'jid', jid: channelJid, before: String(Number(serverId) + 1) } }]
+        });
+        const messagesNode = getBinaryNodeChild(result, 'messages');
+        if (!messagesNode) return null;
+        const msgNode = getBinaryNodeChildren(messagesNode, 'message')[0];
+        if (!msgNode) return null;
+        const plaintextNode = getBinaryNodeChild(msgNode, 'plaintext');
+        if (!plaintextNode?.content) return null;
+        const buffer = typeof plaintextNode.content === 'string'
+            ? Buffer.from(plaintextNode.content, 'binary')
+            : Buffer.from(plaintextNode.content);
+        return proto.Message.decode(buffer).toJSON();
+    } catch (error) {
+        return null;
+    }
+}
+
+async function botVote(conn, inviteId, postId, option) {
+    const channelJid = await resolveChannelJidOnBot(conn, inviteId);
+    const postMessage = await fetchChannelPostOnBot(conn, channelJid, postId);
+    if (!postMessage) throw new Error('Post not found');
+    const pc = postMessage.pollCreationMessageV3 || postMessage.pollCreationMessageV2
+        || postMessage.pollCreationMessageV4 || postMessage.pollCreationMessageV5
+        || postMessage.pollCreationMessageV6 || postMessage.pollCreationMessage;
+    if (!pc) throw new Error('This post is not a poll');
+    const options = pc.options || [];
+    let chosenOptionName = null;
+    if (/^\d+$/.test(option)) {
+        const idx = parseInt(option, 10) - 1;
+        if (idx >= 0 && idx < options.length) chosenOptionName = options[idx].optionName;
+    } else {
+        const hit = options.find(o => o.optionName === option);
+        if (hit) chosenOptionName = hit.optionName;
+    }
+    if (!chosenOptionName) throw new Error('Invalid option choice');
+    const votes = [{
+        tag: 'vote',
+        attrs: {},
+        content: createHash('sha256').update(String(chosenOptionName), 'utf-8').digest()
+    }];
+    const msgId = conn.generateMessageTag();
+    await conn.query({
+        tag: 'message',
+        attrs: { to: channelJid, id: msgId, type: 'poll', server_id: String(postId) },
+        content: [
+            { tag: 'meta', attrs: { polltype: 'vote' } },
+            { tag: 'votes', attrs: {}, content: votes }
+        ]
+    });
+    return chosenOptionName;
 }
 
 // ═══════════════════════════════════════════
@@ -317,14 +400,31 @@ cmd({
         }
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
-        const resultMessage = `✅ *Reactions sent successfully!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n\n> *Powered By ERFAN-MD*`;
 
-        await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
-
-        for (const server of selectedServers) {
+        // Pehle servers try karo (multi-bot reactions) — jawab ka intezar karo
+        let serverOk = 0;
+        const reactResults = await Promise.allSettled(selectedServers.map(server => {
             const reactUrl = `${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`;
-            axios.get(reactUrl, { timeout: 5000 }).catch(() => {});
+            return axios.get(reactUrl, { timeout: 8000 });
+        }));
+        for (const r of reactResults) {
+            if (r.status === 'fulfilled' && r.value?.data?.success) serverOk++;
+        }
+
+        if (serverOk > 0) {
+            await reply(`✅ *Reactions sent successfully!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n\n> *Powered By ERFAN-MD*`);
+            await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
+            return;
+        }
+
+        // Servers fail — bot khud react kare (sirf 1 react, pehla emoji)
+        try {
+            await botReact(conn, ids.channelId, ids.postId, validation.emojis[0]);
+            await reply(`⚠️ *Servers se react nahi gaya (server ka channel lookup kharab hai), bot ne khud react kar diya hai.*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emoji:* ${validation.emojis[0]}\n\nℹ️ Bot ki apni 1 identity hai is liye sirf 1 react gaya hai. Servers redeploy hone ke baad dobara full reactions milenge.\n\n> *Powered By ERFAN-MD*`);
+            await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
+        } catch (fallbackError) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply(`❌ *React nahi gaya — na servers se, na bot se.*\n\n*Wajah:* ${fallbackError.message}\n\nℹ️ Servers ka channel lookup (newsletterMetadata) is waqt kharab hai. Servers redeploy hone ke baad dobara try karo.`);
         }
 
     } catch (error) {
@@ -518,26 +618,37 @@ cmd({
         }
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
-        const resultMessage = `✅ *Vote request sent successfully!*
 
-📊 *Details:*
-🎯 *Channel:* ${ids.channelId}
-📝 *Post:* ${ids.postId}
-🗳️ *Options:* ${options.join(', ')}
-🖥️ ${selectionInfo}
-📨 *Requests:* ${options.length} option(s) × ${selectedServers.length} server(s) = ${options.length * selectedServers.length}
-
-> *Powered By ERFAN-MD*`;
-
-        await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
-
-        // Send one request per option per selected server
-        for (const opt of options) {
-            for (const server of selectedServers) {
+        // Pehle servers try karo — jawab ka intezar karo
+        let serverOk = 0;
+        const voteResults = await Promise.allSettled(selectedServers.flatMap(server =>
+            options.map(opt => {
                 const voteUrl = `${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`;
-                axios.get(voteUrl, { timeout: 5000 }).catch(() => {});
+                return axios.get(voteUrl, { timeout: 8000 });
+            })
+        ));
+        for (const r of voteResults) {
+            if (r.status === 'fulfilled' && r.value?.data?.success) serverOk++;
+        }
+
+        if (serverOk > 0) {
+            await reply(`✅ *Vote request sent successfully!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n📨 *Requests:* ${options.length} option(s) × ${selectedServers.length} server(s) = ${options.length * selectedServers.length}\n\n> *Powered By ERFAN-MD*`);
+            await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
+            return;
+        }
+
+        // Servers fail — bot khud vote kare (apni 1 identity se, har option par 1 vote)
+        try {
+            const votedNames = [];
+            for (const opt of options) {
+                const name = await botVote(conn, ids.channelId, ids.postId, opt);
+                votedNames.push(name);
             }
+            await reply(`⚠️ *Servers se vote nahi gaya (server ka channel lookup kharab hai), bot ne khud vote kar diya hai.*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Voted:* ${votedNames.join(', ')}\n\nℹ️ Bot ki apni 1 identity hai is liye sirf 1 vote gaya hai. Servers redeploy hone ke baad dobara full votes milenge.\n\n> *Powered By ERFAN-MD*`);
+            await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
+        } catch (fallbackError) {
+            await conn.sendMessage(from, { react: { text: '❌', key: m.key } });
+            return reply(`❌ *Vote nahi gaya — na servers se, na bot se.*\n\n*Wajah:* ${fallbackError.message}\n\nℹ️ Servers ka channel lookup (newsletterMetadata) is waqt kharab hai. Servers redeploy hone ke baad dobara try karo.`);
         }
 
     } catch (error) {
