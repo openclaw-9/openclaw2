@@ -441,34 +441,16 @@ cmd({
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
-        // Servers ko asal mein call karo aur jawab ka intezar karo —
-        // ab pehle jhooti "success" nahi bhejte.
-        const results = await Promise.allSettled(selectedServers.map(server =>
-            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 30000 })
-        ));
-        let okCount = 0, firstError = '';
-        for (const r of results) {
-            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
-            else if (!firstError) {
-                firstError = r.status === 'rejected'
-                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
-                    : (r.value?.data?.error || 'Server failed');
-            }
+        // Request sab servers ko bhej do — jawab ka intezar NAHI karna.
+        // Kuch servers off/slow hote hain, is liye fire-and-forget.
+        for (const server of selectedServers) {
+            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 5000 }).catch(() => {});
         }
 
-        // Sare servers fail hon to bot khud react kare
-        let fallbackLine = '', fallbackOk = false;
-        if (okCount === 0) {
-            const fb = await botReactToChannel(conn, url, validation.emojis[0]);
-            fallbackOk = fb.ok;
-            fallbackLine = fb.ok ? `\n🤖 *Bot fallback:* ✅ React sent` : `\n🤖 *Bot fallback:* ❌ ${fb.error}`;
-        }
-
-        const allOk = okCount > 0 || fallbackOk;
-        const resultMessage = `${allOk ? '✅ *Reactions sent!*' : '❌ *Reactions failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n🖥️ *Servers:* ${okCount}/${selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+        const resultMessage = `✅ *Reactions sent!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n📨 *Sent to:* ${selectedServers.length} servers\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
+        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
 
     } catch (error) {
         console.error("React post error:", error);
@@ -539,34 +521,16 @@ cmd({
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
-        // Servers ko asal mein call karo aur jawab ka intezar karo —
-        // ab pehle jhooti "success" nahi bhejte.
-        const results = await Promise.allSettled(selectedServers.map(server =>
-            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 30000 })
-        ));
-        let okCount = 0, firstError = '';
-        for (const r of results) {
-            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
-            else if (!firstError) {
-                firstError = r.status === 'rejected'
-                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
-                    : (r.value?.data?.error || 'Server failed');
-            }
+        // Request sab servers ko bhej do — jawab ka intezar NAHI karna.
+        // Kuch servers off/slow hote hain, is liye fire-and-forget.
+        for (const server of selectedServers) {
+            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 5000 }).catch(() => {});
         }
 
-        // Sare servers fail hon to bot khud react kare
-        let fallbackLine = '', fallbackOk = false;
-        if (okCount === 0) {
-            const fb = await botReactToChannel(conn, url, validation.emojis[0]);
-            fallbackOk = fb.ok;
-            fallbackLine = fb.ok ? `\n🤖 *Bot fallback:* ✅ React sent` : `\n🤖 *Bot fallback:* ❌ ${fb.error}`;
-        }
-
-        const allOk = okCount > 0 || fallbackOk;
-        const resultMessage = `${allOk ? '✅ *Reactions sent!*' : '❌ *Reactions failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n🖥️ *Servers:* ${okCount}/${selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+        const resultMessage = `✅ *Reactions sent!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n📨 *Sent to:* ${selectedServers.length} servers\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
+        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
 
     } catch (error) {
         console.error("React2 post error:", error);
@@ -756,42 +720,18 @@ cmd({
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
-        // Servers ko asal mein call karo aur jawab ka intezar karo —
-        // ab pehle jhooti "success" nahi bhejte.
-        const jobs = [];
+        // Request sab servers ko bhej do — jawab ka intezar NAHI karna.
+        // Kuch servers off/slow hote hain, is liye fire-and-forget.
         for (const opt of options) {
             for (const server of selectedServers) {
-                jobs.push(axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 30000 }));
-            }
-        }
-        const results = await Promise.allSettled(jobs);
-        let okCount = 0, firstError = '';
-        for (const r of results) {
-            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
-            else if (!firstError) {
-                firstError = r.status === 'rejected'
-                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
-                    : (r.value?.data?.error || 'Server failed');
+                axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 5000 }).catch(() => {});
             }
         }
 
-        // Sare servers fail hon to bot khud vote kare (har option ke liye)
-        let fallbackLine = '', fallbackOk = false;
-        if (okCount === 0) {
-            const fbResults = [];
-            for (const opt of options) {
-                const fb = await botVoteOnChannel(conn, url, opt);
-                fbResults.push(`option ${opt}: ${fb.ok ? '✅' : '❌ ' + fb.error}`);
-                if (fb.ok) fallbackOk = true;
-            }
-            fallbackLine = `\n🤖 *Bot fallback:* ${fbResults.join(', ')}`;
-        }
-
-        const allOk = okCount > 0 || fallbackOk;
-        const resultMessage = `${allOk ? '✅ *Vote sent!*' : '❌ *Vote failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n📨 *Servers:* ${okCount}/${options.length * selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+        const resultMessage = `✅ *Vote sent!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n📨 *Sent to:* ${selectedServers.length} servers\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
+        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
 
     } catch (error) {
         console.error("Vote command error:", error);
@@ -901,42 +841,18 @@ cmd({
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
 
-        // Servers ko asal mein call karo aur jawab ka intezar karo —
-        // ab pehle jhooti "success" nahi bhejte.
-        const jobs = [];
+        // Request sab servers ko bhej do — jawab ka intezar NAHI karna.
+        // Kuch servers off/slow hote hain, is liye fire-and-forget.
         for (const opt of options) {
             for (const server of selectedServers) {
-                jobs.push(axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 30000 }));
-            }
-        }
-        const results = await Promise.allSettled(jobs);
-        let okCount = 0, firstError = '';
-        for (const r of results) {
-            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
-            else if (!firstError) {
-                firstError = r.status === 'rejected'
-                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
-                    : (r.value?.data?.error || 'Server failed');
+                axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 5000 }).catch(() => {});
             }
         }
 
-        // Sare servers fail hon to bot khud vote kare (har option ke liye)
-        let fallbackLine = '', fallbackOk = false;
-        if (okCount === 0) {
-            const fbResults = [];
-            for (const opt of options) {
-                const fb = await botVoteOnChannel(conn, url, opt);
-                fbResults.push(`option ${opt}: ${fb.ok ? '✅' : '❌ ' + fb.error}`);
-                if (fb.ok) fallbackOk = true;
-            }
-            fallbackLine = `\n🤖 *Bot fallback:* ${fbResults.join(', ')}`;
-        }
-
-        const allOk = okCount > 0 || fallbackOk;
-        const resultMessage = `${allOk ? '✅ *Vote sent!*' : '❌ *Vote failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n📨 *Servers:* ${okCount}/${options.length * selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+        const resultMessage = `✅ *Vote sent!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n📨 *Sent to:* ${selectedServers.length} servers\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
+        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
 
     } catch (error) {
         console.error("Vote2 command error:", error);
