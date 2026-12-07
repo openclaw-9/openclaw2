@@ -2,7 +2,8 @@ import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
 import axios from 'axios';
 import FormData from 'form-data';
-import { normalizeMessageContent } from '@whiskeysockets/baileys';
+import { createHash } from 'crypto';
+import { normalizeMessageContent, proto } from '@whiskeysockets/baileys';
 import { lidToPhone } from '../lib/functions.js';
 import { KEY_CH as KEY, SERVERS_URL as API_URL } from '../lib/erfan.js';
 
@@ -171,6 +172,119 @@ function extFromMime(mimeType = '') {
 }
 
 // ═══════════════════════════════════════════
+// BOT FALLBACK — khud react/vote kare
+// Server sare fail hon to bot apni socket se khud karta hai.
+// JID nikalne ka tareeqa wahi hai jo .cid mein live chal raha hai:
+// mex query khud bhejo, binary jawab se ID nikalo (newsletterMetadata
+// crash karta hai, is liye wo use nahi hota).
+// 1 identity = 1 react (pehla emoji) / 1 vote per option.
+// ═══════════════════════════════════════════
+const S_WHATSAPP_NET = '@s.whatsapp.net';
+const MEX_METADATA_QUERY_ID = '6563316087068696'; // Baileys QueryIds.METADATA
+
+async function resolveChannelJid(conn, inviteId) {
+    try {
+        const variables = { fetch_creation_time: true, fetch_full_image: true, fetch_viewer_metadata: true, input: { key: inviteId, type: 'INVITE' } };
+        const result = await conn.query({
+            tag: 'iq',
+            attrs: { id: conn.generateMessageTag(), type: 'get', to: S_WHATSAPP_NET, xmlns: 'w:mex' },
+            content: [{ tag: 'query', attrs: { query_id: MEX_METADATA_QUERY_ID }, content: Buffer.from(JSON.stringify({ variables }), 'utf-8') }]
+        });
+        const child = Array.isArray(result?.content) ? result.content.find(c => c && c.tag === 'result') : null;
+        if (!child || child.content == null) return null;
+        const raw = Buffer.isBuffer(child.content) ? child.content.toString('latin1') : (typeof child.content === 'string' ? child.content : '');
+        if (!raw) return null;
+        try {
+            const res = JSON.parse(raw)?.data?.xwa2_newsletter;
+            if (res?.id) return res.id;
+        } catch (e) {}
+        const m = raw.match(/(120363\d{12})@newsletter/) || raw.match(/(120363\d{12})/);
+        return m ? m[1] + '@newsletter' : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function getBinaryNodeChild(node, childTag) {
+    if (!node || !Array.isArray(node.content)) return undefined;
+    return node.content.find(child => child.tag === childTag);
+}
+
+function getBinaryNodeChildren(node, childTag) {
+    if (!node || !Array.isArray(node.content)) return [];
+    return node.content.filter(child => child.tag === childTag);
+}
+
+async function fetchChannelPost(conn, channelJid, serverId) {
+    try {
+        const result = await conn.query({
+            tag: 'iq',
+            attrs: { id: conn.generateMessageTag(), type: 'get', xmlns: 'newsletter', to: S_WHATSAPP_NET },
+            content: [{ tag: 'messages', attrs: { count: '1', type: 'jid', jid: channelJid, before: String(Number(serverId) + 1) } }]
+        });
+        const messagesNode = getBinaryNodeChild(result, 'messages');
+        if (!messagesNode) return null;
+        const msgNode = getBinaryNodeChildren(messagesNode, 'message')[0];
+        if (!msgNode) return null;
+        const plaintextNode = getBinaryNodeChild(msgNode, 'plaintext');
+        if (!plaintextNode?.content) return null;
+        const buffer = typeof plaintextNode.content === 'string' ? Buffer.from(plaintextNode.content, 'binary') : Buffer.from(plaintextNode.content);
+        return proto.Message.decode(buffer).toJSON();
+    } catch (error) {
+        return null;
+    }
+}
+
+// Bot khud react kare — sirf pehla emoji (1 identity = 1 react)
+async function botReactToChannel(conn, url, emoji) {
+    try {
+        const ids = extractIdsFromUrl(url);
+        if (!ids) return { ok: false, error: 'Invalid URL' };
+        const channelJid = await resolveChannelJid(conn, ids.channelId);
+        if (!channelJid) return { ok: false, error: 'Channel not found' };
+        await conn.newsletterReactMessage(channelJid, ids.postId, emoji);
+        return { ok: true };
+    } catch (e) {
+        return { ok: false, error: e.message || 'React failed' };
+    }
+}
+
+// Bot khud vote kare — har option ke liye 1 vote
+async function botVoteOnChannel(conn, url, option) {
+    try {
+        const ids = extractIdsFromUrl(url);
+        if (!ids) return { ok: false, error: 'Invalid URL' };
+        const channelJid = await resolveChannelJid(conn, ids.channelId);
+        if (!channelJid) return { ok: false, error: 'Channel not found' };
+        const postMessage = await fetchChannelPost(conn, channelJid, ids.postId);
+        if (!postMessage) return { ok: false, error: 'Post not found' };
+        const pc = postMessage.pollCreationMessageV3 || postMessage.pollCreationMessageV2
+            || postMessage.pollCreationMessageV4 || postMessage.pollCreationMessageV5
+            || postMessage.pollCreationMessageV6 || postMessage.pollCreationMessage;
+        if (!pc) return { ok: false, error: 'This post is not a poll' };
+        const options = pc.options || [];
+        let chosenOptionName = null;
+        if (/^\d+$/.test(option)) {
+            const idx = parseInt(option, 10) - 1;
+            if (idx >= 0 && idx < options.length) chosenOptionName = options[idx].optionName;
+        } else {
+            const hit = options.find(o => o.optionName === option);
+            if (hit) chosenOptionName = hit.optionName;
+        }
+        if (!chosenOptionName) return { ok: false, error: 'Invalid option choice' };
+        const votes = [{ tag: 'vote', attrs: {}, content: createHash('sha256').update(String(chosenOptionName), 'utf-8').digest() }];
+        await conn.query({
+            tag: 'message',
+            attrs: { to: channelJid, id: conn.generateMessageTag(), type: 'poll', server_id: String(ids.postId) },
+            content: [{ tag: 'meta', attrs: { polltype: 'vote' } }, { tag: 'votes', attrs: {}, content: votes }]
+        });
+        return { ok: true };
+    } catch (e) {
+        return { ok: false, error: e.message || 'Vote failed' };
+    }
+}
+
+// ═══════════════════════════════════════════
 // UGUU UPLOADER (only)
 // ═══════════════════════════════════════════
 async function uploadToUguu(buffer, mimeType = '') {
@@ -317,15 +431,35 @@ cmd({
         }
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
-        const resultMessage = `✅ *Reactions sent successfully!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n\n> *Powered By ERFAN-MD*`;
+
+        // Servers ko asal mein call karo aur jawab ka intezar karo —
+        // ab pehle jhooti "success" nahi bhejte.
+        const results = await Promise.allSettled(selectedServers.map(server =>
+            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 30000 })
+        ));
+        let okCount = 0, firstError = '';
+        for (const r of results) {
+            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
+            else if (!firstError) {
+                firstError = r.status === 'rejected'
+                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
+                    : (r.value?.data?.error || 'Server failed');
+            }
+        }
+
+        // Sare servers fail hon to bot khud react kare
+        let fallbackLine = '', fallbackOk = false;
+        if (okCount === 0) {
+            const fb = await botReactToChannel(conn, url, validation.emojis[0]);
+            fallbackOk = fb.ok;
+            fallbackLine = fb.ok ? `\n🤖 *Bot fallback:* ✅ React sent` : `\n🤖 *Bot fallback:* ❌ ${fb.error}`;
+        }
+
+        const allOk = okCount > 0 || fallbackOk;
+        const resultMessage = `${allOk ? '✅ *Reactions sent!*' : '❌ *Reactions failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Servers:* ${okCount}/${selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
 
         await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
-
-        for (const server of selectedServers) {
-            const reactUrl = `${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`;
-            axios.get(reactUrl, { timeout: 5000 }).catch(() => {});
-        }
+        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
 
     } catch (error) {
         console.error("React post error:", error);
@@ -518,27 +652,43 @@ cmd({
         }
 
         const selectionInfo = getServerSelectionExplanation(selection, servers.length);
-        const resultMessage = `✅ *Vote request sent successfully!*
 
-📊 *Details:*
-🎯 *Channel:* ${ids.channelId}
-📝 *Post:* ${ids.postId}
-🗳️ *Options:* ${options.join(', ')}
-🖥️ ${selectionInfo}
-📨 *Requests:* ${options.length} option(s) × ${selectedServers.length} server(s) = ${options.length * selectedServers.length}
-
-> *Powered By ERFAN-MD*`;
-
-        await reply(resultMessage);
-        await conn.sendMessage(from, { react: { text: '✅', key: m.key } });
-
-        // Send one request per option per selected server
+        // Servers ko asal mein call karo aur jawab ka intezar karo —
+        // ab pehle jhooti "success" nahi bhejte.
+        const jobs = [];
         for (const opt of options) {
             for (const server of selectedServers) {
-                const voteUrl = `${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`;
-                axios.get(voteUrl, { timeout: 5000 }).catch(() => {});
+                jobs.push(axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 30000 }));
             }
         }
+        const results = await Promise.allSettled(jobs);
+        let okCount = 0, firstError = '';
+        for (const r of results) {
+            if (r.status === 'fulfilled' && r.value?.data?.success) okCount++;
+            else if (!firstError) {
+                firstError = r.status === 'rejected'
+                    ? (r.reason?.response?.data?.error || r.reason?.message || 'Request failed')
+                    : (r.value?.data?.error || 'Server failed');
+            }
+        }
+
+        // Sare servers fail hon to bot khud vote kare (har option ke liye)
+        let fallbackLine = '', fallbackOk = false;
+        if (okCount === 0) {
+            const fbResults = [];
+            for (const opt of options) {
+                const fb = await botVoteOnChannel(conn, url, opt);
+                fbResults.push(`option ${opt}: ${fb.ok ? '✅' : '❌ ' + fb.error}`);
+                if (fb.ok) fallbackOk = true;
+            }
+            fallbackLine = `\n🤖 *Bot fallback:* ${fbResults.join(', ')}`;
+        }
+
+        const allOk = okCount > 0 || fallbackOk;
+        const resultMessage = `${allOk ? '✅ *Vote sent!*' : '❌ *Vote failed!*'}\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n🗳️ *Options:* ${options.join(', ')}\n🖥️ ${selectionInfo}\n📨 *Servers:* ${okCount}/${options.length * selectedServers.length} OK${firstError && okCount === 0 ? `\n⚠️ *Server error:* ${firstError}` : ''}${fallbackLine}\n\n> *Powered By ERFAN-MD*`;
+
+        await reply(resultMessage);
+        await conn.sendMessage(from, { react: { text: allOk ? '✅' : '❌', key: m.key } });
 
     } catch (error) {
         console.error("Vote command error:", error);
