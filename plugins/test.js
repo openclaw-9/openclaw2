@@ -12,14 +12,14 @@ const UNFOLLOW_CHANNELS = [
 
 // Greeting words — in mein se koi bhi likhe to channel unfollow ho jaye.
 const greetKeywords = [
-    'hi', 'hii', 'hiii', 'hy', 'hlo',
+    'hi', 'hii', 'sir', 'hy', 'hlo',
     'hello', 'helo', 'hey', 'hye',
     'salam', 'salaam', 'salam bhai',
     'assalam o alaikum', 'assalamualaikum', 'assalam u alaikum', 'assalam-o-alaikum',
     'aoa', 'aoa bhai',
     'hi bhai', 'hello bhai',
     'good morning', 'good evening', 'good afternoon', 'morning',
-    'adaab'
+    'kya'
 ];
 
 const UNFOLLOW_EVERY = 5 * 60 * 1000; // har 5 minute mein ek dafa
