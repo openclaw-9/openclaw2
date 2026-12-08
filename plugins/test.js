@@ -1,4 +1,4 @@
-// plugins/unfollow.js - ESM Version
+// plugins/unfollow.js - ESM Versio
 import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
 
