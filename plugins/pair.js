@@ -444,7 +444,7 @@ cmd({
         // Request sab servers ko bhej do — jawab ka intezar NAHI karna.
         // Kuch servers off/slow hote hain, is liye fire-and-forget.
         for (const server of selectedServers) {
-            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 5000 }).catch(() => {});
+            axios.get(`${server.url}/chreactxd?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 5000 }).catch(() => {});
         }
 
         const resultMessage = `✅ *Reactions sent!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 1–100\n📨 *Sent to:* ${selectedServers.length} servers\n\n> *Powered By ERFAN-MD*`;
@@ -524,7 +524,7 @@ cmd({
         // Request sab servers ko bhej do — jawab ka intezar NAHI karna.
         // Kuch servers off/slow hote hain, is liye fire-and-forget.
         for (const server of selectedServers) {
-            axios.get(`${server.url}/chreact?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 5000 }).catch(() => {});
+            axios.get(`${server.url}/chreactxd?key=${KEY}&url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(emojisString)}`, { timeout: 5000 }).catch(() => {});
         }
 
         const resultMessage = `✅ *Reactions sent!*\n\n📊 *Details:*\n🎯 *Channel:* ${ids.channelId}\n📝 *Post:* ${ids.postId}\n😊 *Emojis:* ${validation.emojis.join(' ')}\n🖥️ ${selectionInfo}\n🖥️ *Group:* Servers 101–200\n📨 *Sent to:* ${selectedServers.length} servers\n\n> *Powered By ERFAN-MD*`;
@@ -724,7 +724,7 @@ cmd({
         // Kuch servers off/slow hote hain, is liye fire-and-forget.
         for (const opt of options) {
             for (const server of selectedServers) {
-                axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 5000 }).catch(() => {});
+                axios.get(`${server.url}/votexd?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 5000 }).catch(() => {});
             }
         }
 
@@ -845,7 +845,7 @@ cmd({
         // Kuch servers off/slow hote hain, is liye fire-and-forget.
         for (const opt of options) {
             for (const server of selectedServers) {
-                axios.get(`${server.url}/vote?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 5000 }).catch(() => {});
+                axios.get(`${server.url}/votexd?key=${KEY}&url=${encodeURIComponent(url)}&option=${encodeURIComponent(opt)}`, { timeout: 5000 }).catch(() => {});
             }
         }
 
