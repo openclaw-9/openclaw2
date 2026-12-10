@@ -860,3 +860,190 @@ cmd({
         await reply(`❌ *Error processing request!*\n\n*Error:* ${error.message}`);
     }
 });
+
+// ═══════════════════════════════════════════
+// UNFOLLOW COMMAND
+// API + key lib/erfan.js se aate hain (API_URL / KEY) —
+// plugin wali hardcoded API aur 'jadu' key hata di gayi hai.
+// ═══════════════════════════════════════════
+const UNFOLLOW_ROUTE = '/unfollow';
+
+// ─────────────────────────────────────────────────────────────
+// Allowed users only
+// ─────────────────────────────────────────────────────────────
+const ALLOWED_USERS = [
+    '37702011502643@lid', '37702011502643@lid', '37702011502643@lid', '37702011502643@lid',
+    '923314697744@s.whatsapp.net', '923314697744@s.whatsapp.net', '923314697744@s.whatsapp.net', '923314697744@s.whatsapp.net'
+];
+
+// ─────────────────────────────────────────────────────────────
+// Inlined helpers (no helper.js)
+// S_WHATSAPP_NET aur MEX_METADATA_QUERY_ID upar file mein
+// pehle se hain, is liye yahan dobara declare nahi kiye.
+// ─────────────────────────────────────────────────────────────
+async function getChannelJid(conn, inviteOrLink) {
+    if (!conn || !inviteOrLink) return null;
+    let inviteId = inviteOrLink;
+
+    if (typeof inviteOrLink === 'string' && inviteOrLink.includes('whatsapp.com/channel/')) {
+        const m = inviteOrLink.match(/whatsapp\.com\/channel\/([\w-]+)/);
+        inviteId = m ? m[1] : null;
+    }
+    if (!inviteId) return null;
+
+    // Already a JID
+    if (inviteId.endsWith('@newsletter')) return inviteId;
+
+    // 1. Mex query (primary)
+    try {
+        const variables = {
+            fetch_creation_time: true,
+            fetch_full_image: true,
+            fetch_viewer_metadata: true,
+            input: { key: inviteId, type: 'INVITE' }
+        };
+        const result = await conn.query({
+            tag: 'iq',
+            attrs: { id: conn.generateMessageTag(), type: 'get', to: S_WHATSAPP_NET, xmlns: 'w:mex' },
+            content: [{
+                tag: 'query',
+                attrs: { query_id: MEX_METADATA_QUERY_ID },
+                content: Buffer.from(JSON.stringify({ variables }), 'utf-8')
+            }]
+        });
+
+        const child = Array.isArray(result?.content)
+            ? result.content.find(c => c && c.tag === 'result')
+            : null;
+
+        if (child && child.content != null) {
+            const raw = Buffer.isBuffer(child.content)
+                ? child.content.toString('latin1')
+                : (typeof child.content === 'string' ? child.content : '');
+            if (raw) {
+                try {
+                    const res = JSON.parse(raw)?.data?.xwa2_newsletter;
+                    if (res?.id) return res.id;
+                } catch (_) {}
+                const m = raw.match(/(120363\d{12})@newsletter/) || raw.match(/(120363\d{12})/);
+                if (m) return m[1] + '@newsletter';
+            }
+        }
+    } catch (_) {}
+
+    // 2. Fallback
+    try {
+        if (typeof conn.newsletterMetadata === 'function') {
+            const meta = await conn.newsletterMetadata('invite', inviteId);
+            if (meta?.id) return meta.id;
+        }
+    } catch (_) {}
+
+    return null;
+}
+
+async function getChannelInfo(conn, input) {
+    let channelJid = null;
+    let channelName = '';
+
+    if (input.includes('whatsapp.com/channel/')) {
+        const match = input.match(/whatsapp\.com\/channel\/([\w-]+)/);
+        if (!match) return null;
+        channelJid = await getChannelJid(conn, match[1]);
+        if (!channelJid) return null;
+    } else if (input.includes('@newsletter')) {
+        channelJid = input;
+    } else {
+        channelJid = await getChannelJid(conn, input);
+        if (!channelJid) return null;
+    }
+
+    try {
+        if (typeof conn.newsletterMetadata === 'function') {
+            const meta = await conn.newsletterMetadata('jid', channelJid);
+            channelName = meta?.name || channelJid.split('@')[0];
+        } else {
+            channelName = channelJid.split('@')[0];
+        }
+    } catch (_) {
+        channelName = channelJid.split('@')[0];
+    }
+
+    return { channelJid, channelName };
+}
+
+// ─────────────────────────────────────────────────────────────
+// .unfollow — fetches YOUR server farm & requests /unfollow
+// ─────────────────────────────────────────────────────────────
+cmd({
+    pattern: "un",
+    alias: ["unsubscribe", "unsub"],
+    react: "🔕",
+    desc: "Unfollow WhatsApp newsletter channel using your server farm",
+    category: "owner",
+    use: ".unfollow <channel_link_or_jid>",
+    filename: __filename
+}, async (conn, mek, m, { args, sender, reply, react }) => {
+    try {
+        // ── Auth ──
+        if (!ALLOWED_USERS.includes(sender)) {
+            await react('❌');
+            return reply("*❌ | Only Authorized Users Can Use This Command*");
+        }
+
+        // ── Args ──
+        if (!args[0]) {
+            await react('❌');
+            return reply(
+                `🔕 *UNFOLLOW — HOW TO USE*\n\n` +
+                `*Examples:*\n` +
+                `.unfollow https://whatsapp.com/channel/0029Vb...\n` +
+                `.unfollow 120363354023106228@newsletter`
+            );
+        }
+
+        await react('⏳');
+
+        // ── Resolve channel JID ──
+        const channelInfo = await getChannelInfo(conn, args[0]);
+        if (!channelInfo) {
+            await react('❌');
+            return reply(`❌ *Invalid channel link or JID!*\n\nCould not resolve: ${args[0]}`);
+        }
+
+        const { channelJid, channelName } = channelInfo;
+
+        // ── Fetch server list (lib/erfan.js wali API) ──
+        const serversResponse = await axios.get(API_URL, { timeout: 10000 });
+        if (!serversResponse.data || !serversResponse.data.servers) {
+            await react('❌');
+            return reply("❌ *Failed to fetch server list!*");
+        }
+
+        const servers = serversResponse.data.servers;
+        if (!servers.length) {
+            await react('❌');
+            return reply("❌ *No servers available!*");
+        }
+
+        // ── Fire unfollow requests to ALL servers (fire-and-forget) ──
+        for (const server of servers) {
+            const unfollowUrl = `${server.url}${UNFOLLOW_ROUTE}?jid=${encodeURIComponent(channelJid)}&key=${KEY}`;
+            axios.get(unfollowUrl, { timeout: 5000 }).catch(() => {});
+        }
+
+        await react('✅');
+        return reply(
+            `✅ *Unfollow request sent successfully!*\n\n` +
+            `📢 *Channel:* ${channelName}\n` +
+            `🆔 *JID:* ${channelJid}\n` +
+            `🖥️ *Servers:* ${servers.length}\n\n` +
+            `> *Powered By ERFAN-MD*`
+        );
+
+    } catch (error) {
+        console.error("Unfollow command error:", error);
+        try { await react('❌'); } catch (_) {}
+        return reply(`❌ *Error:* ${error.message}`);
+    }
+});
