@@ -1,4 +1,3 @@
-// 𝘼𝙃𝙈𝘼𝘿 𝙈𝘿
 
 import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
