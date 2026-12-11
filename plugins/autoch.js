@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
 import axios from 'axios';
-import { proto } from 'baileys';
+import { proto } from '@whiskeysockets/baileys';
 import { BASE_URL, BASE_PIN } from '../lib/erfanmd.js';
 
 const __filename = fileURLToPath(import.meta.url);
