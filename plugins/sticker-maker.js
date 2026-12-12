@@ -1,3 +1,7 @@
+// erfan-sticker.js — ERFAN-MD sticker commands (.tsticker .sticker .attp .audiosticker .take)
+// Put this file in the plugins/ folder of the repo the bot downloads plugins from.
+// FIXED for this bot: baileys import name, duplicate take/stake alias,
+// Telegram token from env, attp full text, audiosticker session wipe bug.
 import { fileURLToPath } from 'url';
 import config from '../config.js';
 import { cmd } from '../command.js';
@@ -16,17 +20,61 @@ import StickerMaker from '../lib/sticker-maker.js';
 import {
     proto,
     prepareWAMessageMedia,
-    downloadMediaMessage,
-    normalizeMessageContent
-} from 'baileys';
+    downloadContentFromMessage
+} from '@whiskeysockets/baileys';
 
 const __filename = fileURLToPath(import.meta.url);
 
-// Telegram Bot Token
-const BOT_TOKEN = '8717187428:AAHo9IgdtcQztOT572ixLJNSliFSulA_30M';
+// Telegram Bot Token — code mein mat likho.
+// Heroku > Settings > Config Vars mein TELEGRAM_BOT_TOKEN daalo
+// (ya config.js mein TELEGRAM_BOT_TOKEN add kar do).
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || config.TELEGRAM_BOT_TOKEN || '';
 
 // point fluent-ffmpeg at the bundled binary (works on Linux/macOS/Windows)
 ffmpeg.setFfmpegPath(ffmpegPath.path);
+
+// ---- helpers (is bot ke baileys version ke mutabiq) ----
+function unwrapContent(content) {
+    let c = content;
+    for (let i = 0; i < 5 && c; i++) {
+        if (c.ephemeralMessage?.message) { c = c.ephemeralMessage.message; continue; }
+        if (c.viewOnceMessage?.message) { c = c.viewOnceMessage.message; continue; }
+        if (c.viewOnceMessageV2?.message) { c = c.viewOnceMessageV2.message; continue; }
+        if (c.viewOnceMessageV2Extension?.message) { c = c.viewOnceMessageV2Extension.message; continue; }
+        if (c.documentWithCaptionMessage?.message) { c = c.documentWithCaptionMessage.message; continue; }
+        break;
+    }
+    return c;
+}
+
+const STREAM_TYPE = {
+    imageMessage: 'image',
+    videoMessage: 'video',
+    audioMessage: 'audio',
+    stickerMessage: 'sticker',
+    documentMessage: 'document'
+};
+
+async function downloadMedia(content) {
+    const c = unwrapContent(content);
+    const type = Object.keys(STREAM_TYPE).find(t => c?.[t]);
+    if (!type) throw new Error('No downloadable media in message');
+    const stream = await downloadContentFromMessage(c[type], STREAM_TYPE[type]);
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return Buffer.concat(chunks);
+}
+
+function makeSticker(buffer, pack) {
+    return new Sticker(buffer, {
+        pack: pack,
+        author: config.BOT_NAME || 'ERFAN-MD',
+        type: StickerTypes.FULL,
+        categories: ["🤩", "🎉"],
+        id: crypto.randomBytes(4).toString('hex'),
+        quality: 75
+    }).toBuffer();
+}
 
 // ==================== TSTICKER COMMAND ====================
 cmd({
@@ -35,23 +83,26 @@ cmd({
     react: "🛡️",
     desc: "Download Telegram sticker pack",
     category: "download",
-    use: ".tstick <telegram_sticker_url>",
+    use: ".tsticker <telegram_sticker_url>",
     filename: __filename
 }, async (conn, mek, m, { from, q, reply, isCreator }) => {
     try {
         if (!isCreator) {
-            return await reply("📛 This is an owner command.");
+            return reply("📛 This is an owner command.");
         }
-        if (!q) return await reply("❌ Please provide a Telegram sticker pack URL!\nExample: .tstick https://t.me/addstickers/packname");
+        if (!BOT_TOKEN) {
+            return reply("❌ TELEGRAM_BOT_TOKEN set nahi hai. Heroku Config Vars mein TELEGRAM_BOT_TOKEN daalo, phir bot restart karo.");
+        }
+        if (!q) return reply("❌ Please provide a Telegram sticker pack URL!\nExample: .tsticker https://t.me/addstickers/packname");
         if (!q.includes('t.me/addstickers/') && !q.includes('telegram.me/addstickers/')) {
-            return await reply("❌ Please provide a valid Telegram sticker pack URL!\nIt should look like: https://t.me/addstickers/packname");
+            return reply("❌ Please provide a valid Telegram sticker pack URL!\nIt should look like: https://t.me/addstickers/packname");
         }
         await conn.sendMessage(from, { react: { text: '⏳', key: mek.key } });
-        await reply("📦 Downloading sticker pack... Please wait!");
+        reply("📦 Downloading sticker pack... Please wait!");
         let packName = q.replace("https://t.me/addstickers/", "").replace("http://t.me/addstickers/", "").replace("https://telegram.me/addstickers/", "").replace("http://telegram.me/addstickers/", "");
-        packName = packName.split('?')[0].trim();
+        packName = packName.split('?')[0].split('/')[0].trim();
         if (!packName) {
-            return await reply("❌ Invalid sticker pack URL!");
+            return reply("❌ Invalid sticker pack URL!");
         }
         const apiURL = `https://api.telegram.org/bot${BOT_TOKEN}/getStickerSet?name=${encodeURIComponent(packName)}`;
         const response = await axios.get(apiURL, {
@@ -60,22 +111,22 @@ cmd({
         });
         const stickerSet = response.data;
         if (!stickerSet.ok || !stickerSet.result) {
-            return await reply("❌ Sticker pack not found or invalid!");
+            return reply("❌ Sticker pack not found or invalid!");
         }
         const stickers = [];
         for (const sticker of stickerSet.result.stickers) {
             try {
                 const fileResponse = await axios.get(
-                    `https://api.telegram.org/bot${BOT_TOKEN}/getFile?file_id=${sticker.file_id}`
+                    `https://api.telegram.org/bot${BOT_TOKEN}/getFile?file_id=${sticker.file_id}`,
+                    { timeout: 30000 }
                 );
                 if (fileResponse.data.ok && fileResponse.data.result.file_path) {
                     const filePath = fileResponse.data.result.file_path;
-                    const imageUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
                     stickers.push({
                         emoji: sticker.emoji || "❓",
                         is_animated: sticker.is_animated || false,
                         is_video: sticker.is_video || false,
-                        image_url: imageUrl,
+                        image_url: `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`,
                         file_id: sticker.file_id
                     });
                 }
@@ -85,50 +136,36 @@ cmd({
             }
         }
         if (stickers.length === 0) {
-            return await reply("❌ No stickers found or could not process stickers!");
+            return reply("❌ No stickers found or could not process stickers!");
         }
-        const stickerData = {
-            name: stickerSet.result.name,
-            title: stickerSet.result.title,
-            sticker_type: stickerSet.result.sticker_type,
-            is_animated: stickerSet.result.is_animated || false,
-            is_video: stickerSet.result.is_video || false,
-            stickers: stickers
-        };
-        await reply(`📦 *Sticker Pack Info*\n\n` +
-                   `*Name:* ${stickerData.name || 'N/A'}\n` +
-                   `*Title:* ${stickerData.title || 'N/A'}\n` +
-                   `*Type:* ${stickerData.sticker_type || 'regular'}\n` +
-                   `*Stickers:* ${stickers.length}\n\n` +
-                   `⏳ Processing stickers...`);
+        reply(`📦 *Sticker Pack Info*\n\n` +
+              `*Name:* ${stickerSet.result.name || 'N/A'}\n` +
+              `*Title:* ${stickerSet.result.title || 'N/A'}\n` +
+              `*Type:* ${stickerSet.result.sticker_type || 'regular'}\n` +
+              `*Stickers:* ${stickers.length}\n\n` +
+              `⏳ Processing stickers...`);
         let sentCount = 0;
         let failedCount = 0;
         const totalStickers = stickers.length;
-        let pack = "𝐊𝐇𝐀𝐍-𝐗 ⿻⃮͛ 🏴‍☠️💀";
+        const pack = config.STICKER_NAME || "ꨄ 𝙀𝙍𝙁𝘼𝙉-𝙈𝘿 ꨄ";
         for (const [index, sticker] of stickers.entries()) {
             try {
                 const stickerUrl = sticker.image_url;
                 const fileExtension = stickerUrl.split('.').pop().toLowerCase();
                 if (fileExtension === 'webp') {
+                    const buf = await getBuffer(stickerUrl);
+                    const stickerBuffer = buf ? await makeSticker(Buffer.from(buf), pack) : null;
                     await conn.sendMessage(from, {
-                        sticker: { url: stickerUrl }
+                        sticker: stickerBuffer || { url: stickerUrl }
                     }, { quoted: mek });
-                } else if (fileExtension === 'tgs' || fileExtension === 'webm') {
+                } else if (fileExtension === 'webm') {
+                    // Telegram video stickers (webm) -> animated webp
                     try {
                         const videoBuffer = await getBuffer(stickerUrl);
-                        const webpBuffer = await videoToWebp(videoBuffer);
-                        let stickerObj = new Sticker(webpBuffer, {
-                            pack: pack,
-                            type: StickerTypes.FULL,
-                            categories: ["🤩", "🎉"],
-                            id: "12345",
-                            quality: 75,
-                            background: 'transparent',
-                        });
-                        const buffer = await stickerObj.toBuffer();
-                        await conn.sendMessage(from, {
-                            sticker: buffer
-                        }, { quoted: mek });
+                        if (!videoBuffer) throw new Error('download failed');
+                        const webpBuffer = await videoToWebp(Buffer.from(videoBuffer));
+                        const buffer = await makeSticker(webpBuffer, pack);
+                        await conn.sendMessage(from, { sticker: buffer }, { quoted: mek });
                     } catch (convertError) {
                         console.error(`[TSTICK] Conversion failed for sticker ${index + 1}:`, convertError.message);
                         await conn.sendMessage(from, {
@@ -137,11 +174,17 @@ cmd({
                             mimetype: 'application/octet-stream'
                         }, { quoted: mek });
                     }
+                } else if (fileExtension === 'tgs') {
+                    // .tgs = Lottie animation, ffmpeg isay convert nahi kar sakta.
+                    // Document bhej do taake user ke paas file aa jaye.
+                    await conn.sendMessage(from, {
+                        document: { url: stickerUrl },
+                        fileName: `sticker_${index + 1}.tgs`,
+                        mimetype: 'application/octet-stream'
+                    }, { quoted: mek });
                 } else {
                     try {
-                        await conn.sendMessage(from, {
-                            image: { url: stickerUrl }
-                        }, { quoted: mek });
+                        await conn.sendMessage(from, { image: { url: stickerUrl } }, { quoted: mek });
                     } catch (imageError) {
                         await conn.sendMessage(from, {
                             document: { url: stickerUrl },
@@ -158,60 +201,50 @@ cmd({
             }
         }
         await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
-        const resultMessage = `✅ Sticker pack download completed!\n\n` +
-                             `*Pack:* ${stickerData.name || 'Unknown'}\n` +
-                             `*Success:* ${sentCount}/${totalStickers}\n` +
-                             `*Failed:* ${failedCount}\n` +
-                             (failedCount > 0 ? `\nNote: Some animated stickers may have failed to convert.` : '');
-        await reply(resultMessage);
+        reply(`✅ Sticker pack download completed!\n\n` +
+              `*Pack:* ${stickerSet.result.name || 'Unknown'}\n` +
+              `*Success:* ${sentCount}/${totalStickers}\n` +
+              `*Failed:* ${failedCount}` +
+              (failedCount > 0 ? `\nNote: Some animated stickers may have failed to convert.` : ''));
     } catch (error) {
         console.error('[TSTICK] Command Error:', error?.message || error);
-        await reply("❌ Download failed: " + (error?.message || 'Unknown error'));
+        reply("❌ Download failed: " + (error?.response?.data?.description || error?.message || 'Unknown error'));
     }
 });
 
 // ==================== STICKER COMMAND ====================
 cmd({
     pattern: 'sticker',
-    alias: ['s', 'take', 'stake', 'vsticker', 'gsticker', 'g2s', 'gs', 'v2s', 'vs'],
+    // NOTE: 'take'/'stake' yahan se hataye hain — wo neeche wali .take command ke hain.
+    // Pehle dono jagah thay, is liye .stake hamesha is command mein phans jata tha.
+    alias: ['s', 'vsticker', 'gsticker', 'g2s', 'gs', 'v2s', 'vs'],
     desc: 'Create stickers from images, videos, GIFs with custom pack names',
     category: 'tools',
     react: "⚡",
     use: '<reply media> | <pack name>',
     filename: __filename,
-}, async (conn, mek, m, { quoted, args, q, reply, from }) => {
-    if (!mek.quoted) return reply(`*Reply to any Image, Video, GIF, or Sticker*`);
-    let mime = mek.quoted.mtype;
-    let pack = q ? q : (config.STICKER_NAME || "Jawad TechX");
+}, async (conn, mek, m, { args, q, reply, from }) => {
+    if (!m.quoted) return reply(`*Reply to any Image, Video, GIF, or Sticker*`);
+    const mime = m.quoted.mtype;
+    const quotedMime = m.quoted.mimetype || '';
+    const pack = q ? q : (config.STICKER_NAME || "ꨄ 𝙀𝙍𝙁𝘼𝙉-𝙈𝘿 ꨄ");
     try {
-        let media, stickerBuffer;
+        let stickerBuffer;
         if (mime === "imageMessage" || mime === "stickerMessage") {
-            media = await mek.quoted.download();
-            let sticker = new Sticker(media, {
-                pack: pack,
-                type: StickerTypes.FULL,
-                categories: ["🤩", "🎉"],
-                id: crypto.randomBytes(4).toString('hex'),
-                quality: 75,
-                background: 'transparent',
-            });
-            stickerBuffer = await sticker.toBuffer();
-        } else if (mime === "videoMessage") {
-            media = await mek.quoted.download();
+            const media = await m.quoted.download();
+            stickerBuffer = await makeSticker(media, pack);
+        } else if (mime === "videoMessage" ||
+                   (mime === "documentMessage" && /video|gif/.test(quotedMime))) {
+            const media = await m.quoted.download();
             const webpBuffer = await StickerMaker.videoToWebp(media);
-            let sticker = new Sticker(webpBuffer, {
-                pack: pack,
-                type: StickerTypes.FULL,
-                categories: ["🤩", "🎉"],
-                id: crypto.randomBytes(4).toString('hex'),
-                quality: 75,
-                background: 'transparent',
-            });
-            stickerBuffer = await sticker.toBuffer();
+            stickerBuffer = await makeSticker(webpBuffer, pack);
+        } else if (mime === "documentMessage" && /image/.test(quotedMime)) {
+            const media = await m.quoted.download();
+            stickerBuffer = await makeSticker(media, pack);
         } else {
             return reply("*Please reply to an image, video, GIF, or sticker*");
         }
-        return conn.sendMessage(mek.chat, { sticker: stickerBuffer }, { quoted: mek });
+        return conn.sendMessage(from, { sticker: stickerBuffer }, { quoted: mek });
     } catch (error) {
         console.error("Sticker creation error:", error);
         return reply(`*Error creating sticker: ${error.message}*`);
@@ -226,12 +259,21 @@ cmd({
     category: "tools",
     use: ".attp HI",
     filename: __filename,
-}, async (conn, mek, m, { args, reply }) => {
+}, async (conn, mek, m, { q, reply, from }) => {
     try {
-        if (!args[0]) return reply("*Please provide text!*");
-        const gifBuffer = await StickerMaker.fetchGif(`https://api-fix.onrender.com/api/maker/attp?text=${encodeURIComponent(args[0])}`);
+        if (!q) return reply("*Please provide text!*");
+        const res = await axios.get(
+            `https://api-fix.onrender.com/api/maker/attp?text=${encodeURIComponent(q)}`,
+            { responseType: 'arraybuffer', timeout: 60000 }
+        );
+        const gifBuffer = Buffer.from(res.data);
+        // API band ho to HTML/JSON wapas aata hai — pehle check kar lo
+        if (gifBuffer.length < 100 || gifBuffer.subarray(0, 3).toString() !== 'GIF') {
+            return reply("❌ ATTP API abhi jawab nahi de rahi (server down lagta hai). Thodi der baad try karo.");
+        }
         const stickerBuffer = await StickerMaker.gifToSticker(gifBuffer);
-        await conn.sendMessage(m.chat, { sticker: stickerBuffer }, { quoted: mek });
+        const finalBuffer = await makeSticker(stickerBuffer, config.STICKER_NAME || "ꨄ 𝙀𝙍𝙁𝘼𝙉-𝙈𝘿 ꨄ");
+        await conn.sendMessage(from, { sticker: finalBuffer }, { quoted: mek });
     } catch (error) {
         console.error("ATTP error:", error);
         reply(`❌ ${error.message}`);
@@ -272,14 +314,6 @@ async function delSession(key) {
         if (s?.stickerPath) await fs.unlink(s.stickerPath).catch(() => {});
     } catch {}
     await fs.unlink(sp).catch(() => {});
-}
-
-async function cleanStorage() {
-    try {
-        const files = await fs.readdir(SESSION_DIR).catch(() => []);
-        if (!files.length) return;
-        await Promise.all(files.map(f => fs.unlink(path.join(SESSION_DIR, f)).catch(() => {})));
-    } catch {}
 }
 
 function ff(buffer, inExt, outExt, options = {}) {
@@ -325,30 +359,25 @@ function ff(buffer, inExt, outExt, options = {}) {
 
 const KINDS = { stickerMessage: 'sticker', imageMessage: 'image', videoMessage: 'video', audioMessage: 'audio' };
 
-function pick(content, download) {
+function pick(content) {
     if (!content) return null;
     for (const [type, kind] of Object.entries(KINDS)) {
         const body = content[type];
-        if (body) return { kind, seconds: Number(body.seconds || 0), animated: Boolean(body.isAnimated), download };
+        if (body) return { kind, seconds: Number(body.seconds || 0), animated: Boolean(body.isAnimated), download: () => downloadMedia(content) };
     }
     return null;
 }
 
-function getMedia(sock, msg) {
-    const dl = (m) => downloadMediaMessage(m, 'buffer', {}, {
-        logger: sock.logger || console,
-        reuploadRequest: sock.updateMediaMessage
-    });
-    const content = normalizeMessageContent(msg.message);
-    const own = pick(content, () => dl(msg));
+function getMedia(msg) {
+    const content = unwrapContent(msg.message);
+    // Caption ke saath bheji gayi media: command khud media par hai
+    const own = pick(content);
+    if (own && own.kind !== 'audio') return own;
     const info = Object.values(content || {})
         .map(v => v && typeof v === 'object' && v.contextInfo)
         .find(c => c && c.quotedMessage);
-    const quoted = info?.quotedMessage
-        ? pick(normalizeMessageContent(info.quotedMessage), () =>
-            dl({ key: { remoteJid: msg.key.remoteJid, id: info.stanzaId, participant: info.participant }, message: info.quotedMessage }))
-        : null;
-    return own || quoted;
+    const quoted = info?.quotedMessage ? pick(unwrapContent(info.quotedMessage)) : null;
+    return quoted || own;
 }
 
 const SCALE = 'scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,setsar=1';
@@ -393,7 +422,7 @@ async function toStickerAudio(buffer, kind, pack, author) {
     else if (kind === 'image') data = await imageToWebpAudio(buffer);
 
     const json = {
-        'sticker-pack-id': 'com.jawad.audiosticker',
+        'sticker-pack-id': 'com.erfanmd.audiosticker',
         'sticker-pack-name': pack,
         'sticker-pack-publisher': author,
         emojis: ['🎬']
@@ -532,36 +561,23 @@ cmd({
 }, async (conn, mek, m, { from, sender, reply, text, userConfig }) => {
     const key = `${from}:${sender || from}`;
     const arg = (text || '').trim();
-    const cmdText = (config.PREFIX || '.') + 'audiosticker';
-    
-    const BOT_NAME = userConfig?.BOT_NAME || config.BOT_NAME || "Bot";
+    const cmdText = (userConfig?.PREFIX || config.PREFIX || '.') + 'audiosticker';
+    const BOT_NAME = userConfig?.BOT_NAME || config.BOT_NAME || "ERFAN-MD";
 
     const react = (emoji) => {
-        try {
-            const p = conn.sendMessage(from, { react: { text: emoji, key: mek.key } });
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-        } catch {}
+        conn.sendMessage(from, { react: { text: emoji, key: mek.key } }).catch(() => {});
     };
-    const safeReply = (msg) => {
-        try {
-            const p = reply(msg);
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-            return p;
-        } catch {}
-    };
+    const safeReply = (msg) => { try { reply(msg); } catch {} };
 
     try {
-        const media = getMedia(conn, mek);
+        const media = getMedia(mek);
         const session = await getSession(key);
+        const content = unwrapContent(mek.message);
 
-        const content = normalizeMessageContent(mek.message);
         const ownAudio = content?.audioMessage
             ? {
                 seconds: Number(content.audioMessage.seconds || 0),
-                download: () => downloadMediaMessage(mek, 'buffer', {}, {
-                    logger: conn.logger || console,
-                    reuploadRequest: conn.updateMediaMessage
-                })
+                download: () => downloadMedia(content)
             }
             : null;
 
@@ -571,46 +587,41 @@ cmd({
 
         let quotedSticker = null;
         if (quotedInfo?.quotedMessage) {
-            const q = normalizeMessageContent(quotedInfo.quotedMessage);
-            if (q?.stickerMessage) {
+            const qq = unwrapContent(quotedInfo.quotedMessage);
+            if (qq?.stickerMessage) {
                 quotedSticker = {
-                    animated: Boolean(q.stickerMessage.isAnimated),
-                    download: () => downloadMediaMessage(
-                        { key: { remoteJid: from, id: quotedInfo.stanzaId, participant: quotedInfo.participant }, message: quotedInfo.quotedMessage },
-                        'buffer', {},
-                        { logger: conn.logger || console, reuploadRequest: conn.updateMediaMessage }
-                    )
+                    animated: Boolean(qq.stickerMessage.isAnimated),
+                    download: () => downloadMedia(qq)
                 };
             }
         }
 
         if (ownAudio && quotedSticker) {
-            await react('⏳');
+            react('⏳');
             try {
                 const stickerBuf = await quotedSticker.download();
                 const audioMsg = await toAudioMessage(conn, await ownAudio.download(), 'ogg', ownAudio.seconds);
                 await sendAudioSticker(conn, from, stickerBuf, quotedSticker.animated, audioMsg);
-                await react('✅');
+                react('✅');
             } catch (e) {
-                await react('❌');
+                react('❌');
                 safeReply(`❌ ғᴀɪʟᴇᴅ:\n${String(e.message).slice(0, 200)}`);
             }
             return;
         }
 
         if (session && (media?.kind === 'audio' || media?.kind === 'video')) {
-            await react('⏳');
+            react('⏳');
             try {
                 const stickerBuffer = await fs.readFile(session.stickerPath);
                 const audio = await toAudioMessage(conn, await media.download(), media.kind === 'video' ? 'mp4' : 'ogg', media.seconds);
                 await sendAudioSticker(conn, from, stickerBuffer, session.animated, audio);
-                await react('✅');
+                react('✅');
             } catch (e) {
-                await react('❌');
+                react('❌');
                 safeReply(`❌ ғᴀɪʟᴇᴅ:\n${String(e.message).slice(0, 200)}`);
             } finally {
                 await delSession(key);
-                await cleanStorage();
             }
             return;
         }
@@ -632,21 +643,18 @@ cmd({
             return safeReply(`🖼️ sᴇɴᴅ ᴀ ᴘʜᴏᴛᴏ / sᴛɪᴄᴋᴇʀ ғɪʀsᴛ ᴡɪᴛʜ ${cmdText},\nᴛʜᴇɴ ʀᴇᴘʟʏ ᴡɪᴛʜ ᴛʜᴇ ᴀᴜᴅɪᴏ.`);
         }
 
-        await react('⏳');
-        
-        let pack = arg || BOT_NAME || 'JAWAD MD';
-        const author = ''; 
+        react('⏳');
 
+        const pack = arg || BOT_NAME;
         const buffer = await media.download();
-        const sticker = await toStickerAudio(buffer, media.kind, pack, author);
+        const sticker = await toStickerAudio(buffer, media.kind, pack, '');
         const animated = media.kind === 'video' || (media.kind === 'sticker' && media.animated);
 
         if (media.kind === 'video') {
             try {
                 const audio = await toAudioMessage(conn, buffer, 'mp4', media.seconds);
                 await sendAudioSticker(conn, from, sticker, true, audio);
-                await react('✅');
-                await cleanStorage();
+                react('✅');
                 return;
             } catch (e) {
                 console.error('[audiosticker] video audio failed, session fallback:', String(e.message).slice(0, 120));
@@ -659,7 +667,7 @@ cmd({
         await fs.writeFile(stickerPath, sticker);
         await setSession(key, { stickerPath, animated });
 
-        await react('🖼️');
+        react('🖼️');
         return safeReply(
             `✅ sᴛɪᴄᴋᴇʀ sᴇssɪᴏɴ ᴀᴄᴛɪᴠᴇ\n\n` +
             `⏱️ ᴛɪᴍᴇ: ${SESSION_SEC} sᴇᴄs\n` +
@@ -668,45 +676,38 @@ cmd({
 
     } catch (e) {
         console.error('[audiosticker] Error:', e.message);
-        await react('❌');
-        await cleanStorage().catch(() => {});
+        react('❌');
         safeReply(`❌ ғᴀɪʟᴇᴅ:\n${String(e.message || e).split('\n')[0].slice(0, 200)}`);
     }
 });
 
-// Take Sticker 
-
+// ==================== TAKE COMMAND ====================
 cmd(
     {
         pattern: 'take',
         alias: ['rename', 'stake'],
         desc: 'Create a sticker with a custom pack name.',
         category: 'sticker',
-        use: '<reply media or URL>',
+        react: "🏷️",
+        use: '<reply sticker> <packname>',
         filename: __filename,
     },
-    async (conn, mek, m, { quoted, args, q, reply, from }) => {
-        if (!mek.quoted) return reply(`*Reply to any sticker.*`);
+    async (conn, mek, m, { q, reply, from }) => {
+        if (!m.quoted) return reply(`*Reply to any sticker.*`);
         if (!q) return reply(`*Please provide a pack name using .take <packname>*`);
 
-        let mime = mek.quoted.mtype;
-        let pack = q;
-
+        const mime = m.quoted.mtype;
         if (mime === "imageMessage" || mime === "stickerMessage") {
-            let media = await mek.quoted.download();
-            let sticker = new Sticker(media, {
-                pack: pack, 
-                type: StickerTypes.FULL,
-                categories: ["🤩", "🎉"],
-                id: "12345",
-                quality: 75,
-                background: 'transparent',
-            });
-            const buffer = await sticker.toBuffer();
-            return conn.sendMessage(mek.chat, { sticker: buffer }, { quoted: mek });
+            try {
+                const media = await m.quoted.download();
+                const buffer = await makeSticker(media, q);
+                return conn.sendMessage(from, { sticker: buffer }, { quoted: mek });
+            } catch (error) {
+                console.error("Take sticker error:", error);
+                return reply(`*Error: ${error.message}*`);
+            }
         } else {
-            return reply("*Uhh, Please reply to an image.*");
+            return reply("*Please reply to a sticker or image.*");
         }
     }
 );
-
